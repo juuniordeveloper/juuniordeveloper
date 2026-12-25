@@ -87,15 +87,45 @@ const drawStars = ([x0, y0, w, h]) =>
       `<circle cx="${n(x)}" cy="${n(y)}" r="${n(r)}" fill="#fff" opacity="${power.toFixed(2)}"${twinkle ? ` class="tw" style="animation-delay:-${n(delay)}s"` : ""}/>`)
     .join("");
 
-/** Fenerin ışığı gizli yıldızlara doğru uzanır. Parçaların sınırını geçtiği için hareketsizdir. */
+// ---------- dönen fener ışığı ----------
+
+const spots = Object.fromEntries(PROJECTS.map((project) => [project.file, mount(project)]));
+const LAMP = spots.karayel.point(516, 318);
+const SECRET = { center: [832, 178], width: 384, unit: 4.3 };
+const TURN = 16; // fenerin bir turu, saniye
+const FIRST_HIT = 4.5; // sayfa açılınca ışığın yıldızlara ilk vardığı an
+const SIDE = 300; // ışık yanlarda komşu parçaya geçmeden söner
+const BEAM_STEPS = 24;
+
+const degrees = ([x, y]) => (Math.atan2(y - LAMP[1], x - LAMP[0]) * 180) / Math.PI;
+const BEAM_GOAL = degrees(SECRET.center);
+const BEAM_START = BEAM_GOAL - (FIRST_HIT / TURN) * 360;
+/** Işığın bir noktanın üstünden geçtiği an, saniye. */
+const hitTime = (point) => ((((degrees(point) - BEAM_START) % 360) + 360) % 360) * (TURN / 360);
+
+/** Işık yukarı bakınca gökyüzüne uzanır, yana ve öne dönünce kısalır. */
+function beamPose(angle) {
+  const radians = (angle * Math.PI) / 180;
+  const front = Math.max(0, Math.sin(radians));
+  const long = PLACE.huzme[2];
+  const length = front > 0 ? SIDE - 20 * front : Math.min(long, SIDE / Math.max(Math.abs(Math.cos(radians)), 0.01));
+  return { transform: `rotate(${n(angle)}deg) scale(${exact(length / long)})`, opacity: exact(1 - front * 0.35) };
+}
+const beamFrames = Array.from({ length: BEAM_STEPS + 1 }, (_, i) => {
+  const { transform, opacity } = beamPose(BEAM_START + (i / BEAM_STEPS) * 360);
+  return `${exact((i / BEAM_STEPS) * 100)}%{transform:${transform};opacity:${opacity}}`;
+}).join("");
+
 function beam() {
   const [x, y, w, h] = PLACE.huzme;
-  return `<image href="${picture("huzme")}" x="${x}" y="${y}" width="${w}" height="${h}"/>`;
+  return `<g mask="url(#side)"><g transform="translate(${LAMP.join(" ")})"><g class="beam"><image href="${picture("huzme")}" x="${x}" y="${y}" width="${w}" height="${h}"/></g></g></g>`;
 }
 
-// ---------- gizli nesne: dağınık yıldızlar toplanıp YT olur ----------
+// ---------- gizli nesne: ışık geldiğinde dağınık yıldızlar YT olur ----------
 
-const SECRET = { center: [832, 178], tile: [640, 0, 384, HERO], unit: 4.3 };
+const HIT = 0.4; // yt animasyonunda ışığın değdiği an
+const lit = (point) => `animation-delay:${exact(hitTime(point) - HIT * TURN - (hitTime(point) > HIT * TURN ? TURN : 0))}s`;
+
 // yusuftunc.com.tr'nin logosundaki harfler; yıldızken karışmasın diye araları biraz açık
 const LOGO = [
   [[5, 14], [15.2, 14], [20.5, 25.5], [25.8, 14], [36, 14], [25.2, 33.5], [25.2, 46], [15.8, 46], [15.8, 33.5]],
@@ -106,28 +136,46 @@ const inside = (polygon, x, y) =>
     const [xj, yj] = polygon.at(i - 1);
     return yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi ? !hit : hit;
   }, false);
+const inSky = ([x, y]) => [SECRET.center[0] + (x - 34.7) * SECRET.unit, SECRET.center[1] + (y - 30) * SECRET.unit];
 
 function secret() {
   const next = random(97);
-  const [cx, cy] = SECRET.center;
-  const [left, top, width, height] = SECRET.tile;
   const step = 3.05;
   const homes = [];
-  for (let y = 14 + step / 2; y < 46; y += step) for (let x = 5 + step / 2; x < 65; x += step) if (LOGO.some((letter) => inside(letter, x, y))) homes.push([cx + (x - 34.7) * SECRET.unit, cy + (y - 30) * SECRET.unit]);
-  return homes
-    .map(([x, y]) => {
-      const fromX = left + 16 + next() * (width - 32) - x;
-      const fromY = top + 16 + next() * (height - 60) - y;
-      const delay = next() * 0.9;
-      return `<circle class="yt" cx="${n(x)}" cy="${n(y)}" r="${n(1.7 + next() * 1.3)}" style="--x:${n(fromX)}px;--y:${n(fromY)}px;--o:${(0.25 + next() * 0.45).toFixed(2)};animation-delay:${delay.toFixed(2)}s"/>`;
-    })
-    .join("");
+  for (let y = 14 + step / 2; y < 46; y += step) for (let x = 5 + step / 2; x < 65; x += step) if (LOGO.some((letter) => inside(letter, x, y))) homes.push(inSky([x, y]));
+  const letters = LOGO.map((letter) => {
+    const points = letter.map(inSky);
+    const middle = [0, 1].map((axis) => points.reduce((sum, point) => sum + point[axis], 0) / points.length);
+    return `<path class="letter" style="${lit(middle)}" d="M${points.map((point) => point.map(n).join(" ")).join("L")}Z"/>`;
+  });
+  const stars = homes.map(([x, y]) => {
+    const fromX = W / 2 + 16 + next() * (SECRET.width - 32) - x;
+    const fromY = 16 + next() * (HERO - 60) - y;
+    return `<circle class="yt" cx="${n(x)}" cy="${n(y)}" r="${n(1.7 + next() * 1.3)}" style="--x:${n(fromX)}px;--y:${n(fromY)}px;--o:${(0.25 + next() * 0.45).toFixed(2)};${lit([x, y])}"/>`;
+  });
+  return letters.join("") + stars.join("");
 }
 
 // ---------- adalara özel hareketler ----------
 
-const spots = Object.fromEntries(PROJECTS.map((project) => [project.file, mount(project)]));
-const LAMP = spots.karayel.point(516, 318);
+// Ejderhanın adanın çevresindeki uçuşu: kareler tek tabloda durur, yol ayrı yürür.
+// Kulenin arkasında kalan yerleri karelerde zaten kesiktir, bu yüzden hep adanın üstüne çizilir.
+const FLIGHT = 12; // saniye
+const DRAGON = PLACE.ejder;
+const DRAGON_ROWS = DRAGON.frames / DRAGON.columns;
+const [CELL_W, CELL_H] = DRAGON.cell;
+const dragonSize = DRAGON.size.map((side) => side * spots["kor-kalesi"].scale);
+const dragonAt = (frame) => {
+  const [x, y] = spots["kor-kalesi"].point(...DRAGON.path[frame % DRAGON.frames]);
+  return [n(x - dragonSize[0] / 2), n(y - dragonSize[1] / 2)];
+};
+const flightFrames = Array.from({ length: DRAGON.frames / 2 + 1 }, (_, i) => `${exact(((i * 2) / DRAGON.frames) * 100)}%{transform:translate(${dragonAt(i * 2).map((value) => `${value}px`).join()})}`).join("");
+
+function dragon() {
+  const [w, h] = dragonSize;
+  const sheet = `<image class="column" href="${picture("ejder")}" width="${CELL_W * DRAGON.columns}" height="${CELL_H * DRAGON_ROWS}" preserveAspectRatio="none"/>`;
+  return `<g class="fly" transform="translate(${dragonAt(0).join(" ")})"><svg width="${w}" height="${h}" viewBox="0 0 ${CELL_W} ${CELL_H}" preserveAspectRatio="none"><g class="row">${sheet}</g></svg></g>`;
+}
 
 const effects = {
   "kor-kalesi": (spot) => {
@@ -137,7 +185,7 @@ const effects = {
       return `<circle class="ember" cx="${x}" cy="${y}" r="${n(1.2 + next() * 1.6)}" style="--d:${n((next() - 0.5) * 50)}px;animation-duration:${n(3.5 + next() * 3)}s;animation-delay:-${n(next() * 6)}s"/>`;
     });
     const [gx, gy] = spot.point(550, 700);
-    return { behind: glow(gx, gy, 236, "lava", 'class="pulse"'), body: island("kor-kalesi", spot, 'mask="url(#fall)"'), front: embers.join("") };
+    return { behind: glow(gx, gy, 236, "lava", 'class="pulse"'), body: island("kor-kalesi", spot, 'mask="url(#fall)"') + dragon(), front: embers.join("") };
   },
   karayel: (spot) => {
     const next = random(19);
@@ -146,7 +194,7 @@ const effects = {
       return `<circle class="snow" cx="${x}" cy="${y}" r="${n(0.9 + next() * 1.3)}" style="--d:${n(-14 - next() * 26)}px;animation-duration:${n(4 + next() * 4)}s;animation-delay:-${n(next() * 8)}s"/>`;
     });
     const [hx, hy] = spot.point(550, 640);
-    return { behind: glow(hx, hy, 204, "mist"), body: island("karayel", spot), front: glow(...LAMP, 54, "lamp", 'class="pulse"') + snow.join(""), still: true };
+    return { behind: glow(hx, hy, 204, "mist"), body: island("karayel", spot), front: beam() + glow(...LAMP, 54, "lamp", 'class="pulse"') + snow.join(""), still: true };
   },
   "ricam-var": (spot) => {
     const [bx, by] = spot.point(369, 560);
@@ -193,8 +241,13 @@ const CSS = `
 .ring{fill:none;stroke:#ffe1a0;stroke-width:3;stroke-linecap:round;opacity:0;animation:ring 5.5s ease-out infinite}@keyframes ring{0%,8%{opacity:0}14%{opacity:.95}34%,100%{opacity:0}}
 .steam{fill:none;stroke:#fff;stroke-width:4;stroke-linecap:round;opacity:0;animation:steam 4s ease-in-out infinite}@keyframes steam{0%{opacity:0;transform:translateY(8px)}45%{opacity:.6}100%{opacity:0;transform:translateY(-16px)}}
 .paper{animation:paper 6.5s ease-in-out infinite alternate}@keyframes paper{from{transform:translate(-5px,7px)}to{transform:translate(6px,-9px)}}
-.yt{fill:#fff;transform-box:fill-box;transform-origin:center;transform:translate(var(--x),var(--y)) scale(.62);opacity:var(--o);animation:yt 17s cubic-bezier(.6,0,.2,1) infinite}@keyframes yt{0%,16%{transform:translate(var(--x),var(--y)) scale(.62);opacity:var(--o)}32%,64%{transform:none;opacity:1}82%,100%{transform:translate(var(--x),var(--y)) scale(.62);opacity:var(--o)}}
-@media (prefers-reduced-motion:reduce){*{animation:none!important}.yt{transform:none}}`;
+.yt{fill:#fff;transform-box:fill-box;transform-origin:center;animation:yt ${TURN}s infinite}@keyframes yt{0%,6%{transform:translate(var(--x),var(--y)) scale(.62);opacity:var(--o);animation-timing-function:cubic-bezier(.6,0,.2,1)}25%,37%{transform:scale(.7);opacity:.34}41%{transform:scale(1.5);opacity:1}47%,67%{transform:none;opacity:1;animation-timing-function:cubic-bezier(.6,0,.2,1)}88%,100%{transform:translate(var(--x),var(--y)) scale(.62);opacity:var(--o)}}
+.letter{fill:#ffdf9a;fill-opacity:.2;stroke:#ffe7b3;stroke-width:3;stroke-linejoin:round;animation:letter ${TURN}s infinite}@keyframes letter{0%,37%{opacity:0}42%{opacity:1}50%,64%{opacity:.8}75%,100%{opacity:0}}
+.beam{transform:${beamPose(BEAM_GOAL).transform};animation:beam ${TURN}s linear infinite}@keyframes beam{${beamFrames}}
+.fly{animation:fly ${FLIGHT}s linear -${exact(FLIGHT - FLIGHT / DRAGON.frames / 2)}s infinite}@keyframes fly{${flightFrames}}
+.column{animation:column ${FLIGHT / DRAGON_ROWS}s steps(${DRAGON.columns}) infinite}@keyframes column{to{transform:translateX(-${CELL_W * DRAGON.columns}px)}}
+.row{animation:row ${FLIGHT}s steps(${DRAGON_ROWS}) infinite}@keyframes row{to{transform:translateY(-${CELL_H * DRAGON_ROWS}px)}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}`;
 
 const radial = (id, color, power) =>
   `<radialGradient id="${id}"><stop stop-color="${color}" stop-opacity="${power}"/><stop offset=".45" stop-color="${color}" stop-opacity="${n(power * 0.38 * 10) / 10}"/><stop offset="1" stop-color="${color}" stop-opacity="0"/></radialGradient>`;
@@ -206,6 +259,7 @@ function defs() {
 <linearGradient id="sky" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="${exact(H)}">${SKY.map(([stop, color]) => `<stop offset="${stop}" stop-color="${color}"/>`).join("")}</linearGradient>
 <linearGradient id="fade" gradientUnits="userSpaceOnUse" x1="0" y1="${fy}" x2="0" y2="${fallEnd}"><stop stop-color="#fff"/><stop offset="1" stop-color="#000"/></linearGradient>
 <mask id="fall" maskUnits="userSpaceOnUse" x="${fx}" y="${n(HERO)}" width="${W / 2}" height="${n(ROW)}"><rect x="${fx}" y="${n(HERO)}" width="${W / 2}" height="${n(ROW)}" fill="url(#fade)"/></mask>
+<mask id="side" maskUnits="userSpaceOnUse" x="${W / 2}" y="0" width="${W / 2}" height="${n(HERO + ROW)}"><linearGradient id="edge" gradientUnits="userSpaceOnUse" x1="${W / 2}" y1="0" x2="${W / 2 + 110}" y2="0"><stop stop-color="#000"/><stop offset="1" stop-color="#fff"/></linearGradient><rect x="${W / 2}" y="0" width="${W / 2}" height="${n(HERO + ROW)}" fill="url(#edge)"/></mask>
 <radialGradient id="moon" cx=".38" cy=".36" r=".75"><stop stop-color="#fffdf2"/><stop offset=".6" stop-color="#f1ead2"/><stop offset="1" stop-color="#bdb9c9"/></radialGradient>
 ${radial("lava", "#ff6a2a", 0.4)}${radial("mist", "#6f9dff", 0.3)}${radial("warm", "#ffc169", 0.3)}${radial("mint", "#8ff0c0", 0.25)}${radial("lamp", "#ffd58a", 0.95)}${radial("halo", "#dfe6ff", 0.42)}
 <clipPath id="card"><rect width="${W}" height="${exact(H)}" rx="${CORNER}"/></clipPath>
@@ -230,14 +284,13 @@ mkdirSync(at("../assets"), { recursive: true });
 save("isim", "Yusuf Tunç, front-end geliştirici", [0, 0, 640, HERO],
   text("Yusuf", MARGIN - 4, 186, 156, LIGHT) + text("Tunç", MARGIN - 4, 326, 156, LIGHT) + text("Front-end geliştirici", MARGIN, 404, 33, "#c9d4ff", "text"));
 
-save("yildizlar", "Gece gökyüzünde yıldızlar", SECRET.tile, beam() + secret());
-
-save("ay", "Dolunay", [1024, 0, 256, HERO],
-  glow(1150, 128, 124, "halo") + `<circle cx="1150" cy="128" r="42" fill="url(#moon)"/><g fill="#a9a6ba" opacity=".32"><circle cx="1138" cy="116" r="8"/><circle cx="1163" cy="136" r="11"/><circle cx="1143" cy="147" r="5"/><circle cx="1166" cy="110" r="4"/></g>`);
+// Işık ayın önünden de geçtiği için gökyüzünün bu yarısı tek parçadır.
+save("yildizlar", "Gece gökyüzünde yıldızlar ve dolunay", [W / 2, 0, W / 2, HERO],
+  glow(1150, 128, 124, "halo") + `<circle cx="1150" cy="128" r="42" fill="url(#moon)"/><g fill="#a9a6ba" opacity=".32"><circle cx="1138" cy="116" r="8"/><circle cx="1163" cy="136" r="11"/><circle cx="1143" cy="147" r="5"/><circle cx="1166" cy="110" r="4"/></g>` + beam() + secret());
 
 PROJECTS.forEach(({ file, title, note, at: [column, row], ink }) => {
   const box = [column * (W / 2), HERO + row * ROW, W / 2, ROW];
   const { behind, body, front, still, free = "" } = effects[file](spots[file]);
   const label = text(title, box[0] + MARGIN, n(box[1] + 440), 42, ink) + text(note, box[0] + MARGIN, n(box[1] + 474), 25, ink, "text");
-  save(file, `${title}: ${note}`, box, (file === "karayel" ? beam() : "") + drawClouds(box) + behind + `<g${still ? "" : ' class="float"'}>${body}${front}</g>` + free + label);
+  save(file, `${title}: ${note}`, box, drawClouds(box) + behind + `<g${still ? "" : ' class="float"'}>${body}${front}</g>` + free + label);
 });
